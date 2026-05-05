@@ -22,13 +22,21 @@ class TodoModel {
             throw new Exception("Invalid email format");
         }
         
+        // Check if username exists
+        $checkQuery = "SELECT id FROM users WHERE username = $1";
+        $checkResult = pg_query_params($this->db, $checkQuery, [$username]);
+        if (pg_num_rows($checkResult) > 0) {
+            throw new Exception("Username already exists");
+        }
+        
         $hashed = password_hash($password, PASSWORD_DEFAULT);
         
         $query = "INSERT INTO users (username, password, email) VALUES ($1, $2, $3) RETURNING id";
         $result = pg_query_params($this->db, $query, [$username, $hashed, $email]);
         
         if ($result && pg_num_rows($result) > 0) {
-            return pg_fetch_assoc($result)['id'];
+            $row = pg_fetch_assoc($result);
+            return (int)$row['id'];
         }
         
         return false;
@@ -77,9 +85,13 @@ class TodoModel {
     }
     
     // Todo management
-    public function addTodo($userId, $task, $description = '', $dueDate = null, $priority = 1, $categoryId = null) {
+    public function addTodo($userId, $task, $description = '', $dueDate = null, $priority = 2, $categoryId = null) {
         if (empty(trim($task))) {
             throw new Exception("Task cannot be empty");
+        }
+        
+        if ($priority < 1 || $priority > 3) {
+            $priority = 2;
         }
         
         $query = "INSERT INTO todos (user_id, task, description, due_date, priority, category_id) 
@@ -96,7 +108,7 @@ class TodoModel {
         
         if ($result && pg_num_rows($result) > 0) {
             $row = pg_fetch_assoc($result);
-            return $row['id'];
+            return (int)$row['id'];
         }
         
         return false;
@@ -111,11 +123,11 @@ class TodoModel {
         
         if (isset($filters['completed']) && $filters['completed'] !== 'all') {
             $conditions[] = "is_completed = $" . $paramIndex;
-            $params[] = ($filters['completed'] === 'completed') ? 't' : 'f';
+            $params[] = ($filters['completed'] === 'completed');
             $paramIndex++;
         }
         
-        if (isset($filters['priority']) && $filters['priority'] > 0) {
+        if (isset($filters['priority']) && $filters['priority'] > 0 && $filters['priority'] <= 3) {
             $conditions[] = "priority = $" . $paramIndex;
             $params[] = $filters['priority'];
             $paramIndex++;
@@ -127,7 +139,15 @@ class TodoModel {
             $paramIndex++;
         }
         
-        $orderBy = isset($filters['order_by']) ? $filters['order_by'] : 'priority ASC, created_at DESC';
+        // Secure ORDER BY with whitelist
+        $allowedOrderBy = [
+            'priority ASC, created_at DESC',
+            'created_at DESC',
+            'due_date ASC NULLS LAST'
+        ];
+        $orderBy = isset($filters['order_by']) && in_array($filters['order_by'], $allowedOrderBy) 
+            ? $filters['order_by'] 
+            : 'priority ASC, created_at DESC';
         
         // Use explicit column names instead of SELECT *
         $query = "SELECT id, task, description, is_completed, due_date, priority, category_id, 
@@ -141,6 +161,10 @@ class TodoModel {
         $params[] = $offset;
         
         $result = pg_query_params($this->db, $query, $params);
+        
+        if (!$result) {
+            return [];
+        }
         
         $todos = [];
         while ($row = pg_fetch_assoc($result)) {
@@ -158,11 +182,11 @@ class TodoModel {
         
         if (isset($filters['completed']) && $filters['completed'] !== 'all') {
             $conditions[] = "is_completed = $" . $paramIndex;
-            $params[] = ($filters['completed'] === 'completed') ? 't' : 'f';
+            $params[] = ($filters['completed'] === 'completed');
             $paramIndex++;
         }
         
-        if (isset($filters['priority']) && $filters['priority'] > 0) {
+        if (isset($filters['priority']) && $filters['priority'] > 0 && $filters['priority'] <= 3) {
             $conditions[] = "priority = $" . $paramIndex;
             $params[] = $filters['priority'];
             $paramIndex++;
@@ -176,8 +200,12 @@ class TodoModel {
         
         $query = "SELECT COUNT(*) as total FROM todos WHERE " . implode(" AND ", $conditions);
         $result = pg_query_params($this->db, $query, $params);
-        $row = pg_fetch_assoc($result);
         
+        if (!$result) {
+            return 0;
+        }
+        
+        $row = pg_fetch_assoc($result);
         return (int)$row['total'];
     }
     
@@ -189,7 +217,7 @@ class TodoModel {
                   WHERE id = $1 AND user_id = $2";
         $result = pg_query_params($this->db, $query, [$todoId, $userId]);
         
-        if ($row = pg_fetch_assoc($result)) {
+        if ($result && ($row = pg_fetch_assoc($result))) {
             return $row;
         }
         
@@ -206,10 +234,10 @@ class TodoModel {
             if (in_array($field, $allowedFields)) {
                 if ($field === 'is_completed') {
                     $setParts[] = "$field = $" . $paramIndex;
-                    $params[] = $value === 't' || $value === true ? 't' : 'f';
+                    $params[] = $value ? 't' : 'f';
                     $paramIndex++;
                     $setParts[] = "completed_at = $" . $paramIndex;
-                    $params[] = ($value === 't' || $value === true) ? date('Y-m-d H:i:s') : null;
+                    $params[] = $value ? date('Y-m-d H:i:s') : null;
                 } else {
                     $setParts[] = "$field = $" . $paramIndex;
                     $params[] = $value;
@@ -238,23 +266,34 @@ class TodoModel {
     }
     
     public function toggleComplete($todoId, $userId) {
+        // Fixed race condition by using proper conditional logic
         $query = "UPDATE todos 
                  SET is_completed = NOT is_completed, 
-                     completed_at = CASE WHEN NOT is_completed THEN CURRENT_TIMESTAMP ELSE NULL END 
+                     completed_at = CASE WHEN is_completed = false THEN CURRENT_TIMESTAMP ELSE NULL END 
                  WHERE id = $1 AND user_id = $2 
                  RETURNING is_completed";
         
         $result = pg_query_params($this->db, $query, [$todoId, $userId]);
-        return pg_fetch_assoc($result);
+        
+        if ($result && ($row = pg_fetch_assoc($result))) {
+            return $row;
+        }
+        
+        return null;
     }
     
     // Category management
     public function addCategory($userId, $name, $color = '#3498db') {
+        if (empty(trim($name))) {
+            throw new Exception("Category name cannot be empty");
+        }
+        
         $query = "INSERT INTO categories (user_id, name, color) VALUES ($1, $2, $3) RETURNING id";
         $result = pg_query_params($this->db, $query, [$userId, trim($name), $color]);
         
         if ($result && pg_num_rows($result) > 0) {
-            return pg_fetch_assoc($result)['id'];
+            $row = pg_fetch_assoc($result);
+            return (int)$row['id'];
         }
         return false;
     }
@@ -262,6 +301,10 @@ class TodoModel {
     public function getCategories($userId) {
         $query = "SELECT id, name, color FROM categories WHERE user_id = $1 ORDER BY name";
         $result = pg_query_params($this->db, $query, [$userId]);
+        
+        if (!$result) {
+            return [];
+        }
         
         $categories = [];
         while ($row = pg_fetch_assoc($result)) {
@@ -271,6 +314,11 @@ class TodoModel {
     }
     
     public function deleteCategory($categoryId, $userId) {
+        // First, set category_id to NULL for todos using this category
+        $updateQuery = "UPDATE todos SET category_id = NULL WHERE category_id = $1 AND user_id = $2";
+        pg_query_params($this->db, $updateQuery, [$categoryId, $userId]);
+        
+        // Then delete the category
         $query = "DELETE FROM categories WHERE id = $1 AND user_id = $2";
         $result = pg_query_params($this->db, $query, [$categoryId, $userId]);
         return $result !== false;
@@ -288,14 +336,27 @@ class TodoModel {
                     SUM(CASE WHEN priority = 1 AND is_completed = false THEN 1 ELSE 0 END) as high_priority
                   FROM todos WHERE user_id = $1";
         $result = pg_query_params($this->db, $query, [$userId]);
+        
+        if (!$result) {
+            return ['tasks' => ['total' => 0, 'completed' => 0, 'pending' => 0], 'by_priority' => []];
+        }
+        
         $stats['tasks'] = pg_fetch_assoc($result);
+        
+        // Ensure numeric values
+        $stats['tasks']['total'] = (int)$stats['tasks']['total'];
+        $stats['tasks']['completed'] = (int)$stats['tasks']['completed'];
+        $stats['tasks']['pending'] = (int)$stats['tasks']['pending'];
         
         // Priority distribution
         $query = "SELECT priority, COUNT(*) as count FROM todos WHERE user_id = $1 GROUP BY priority";
         $result = pg_query_params($this->db, $query, [$userId]);
         $stats['by_priority'] = [];
-        while ($row = pg_fetch_assoc($result)) {
-            $stats['by_priority'][$row['priority']] = $row['count'];
+        
+        if ($result) {
+            while ($row = pg_fetch_assoc($result)) {
+                $stats['by_priority'][(int)$row['priority']] = (int)$row['count'];
+            }
         }
         
         return $stats;

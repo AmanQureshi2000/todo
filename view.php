@@ -3,6 +3,7 @@
 class TodoView {
     
     private function pageStart($title) {
+        $csrfToken = $_SESSION['csrf_token'] ?? '';
         echo "
         <!DOCTYPE html>
         <html lang='en'>
@@ -358,6 +359,7 @@ class TodoView {
         </head>
         <body>
             <div class='container'>
+            <input type='hidden' id='csrf_token' value='$csrfToken'>
         ";
     }
     
@@ -512,7 +514,7 @@ class TodoView {
                             <option value=''>No Category</option>";
         
         foreach ($categories as $category) {
-            echo "<option value='{$category['id']}'>{$category['name']}</option>";
+            echo "<option value='" . (int)$category['id'] . "'>" . htmlspecialchars($category['name']) . "</option>";
         }
         
         echo "
@@ -593,7 +595,7 @@ class TodoView {
                             <option value=''>No Category</option>";
         
         foreach ($categories as $category) {
-            echo "<option value='{$category['id']}'>{$category['name']}</option>";
+            echo "<option value='" . (int)$category['id'] . "'>" . htmlspecialchars($category['name']) . "</option>";
         }
         
         echo "
@@ -614,10 +616,11 @@ class TodoView {
     private function addOptimizedJavaScript($filters) {
         echo "
         <script>
+        const csrfToken = document.getElementById('csrf_token').value;
         let currentFilters = {
-            completed: '{$filters['completed']}',
-            priority: '{$filters['priority']}',
-            order_by: '{$filters['order_by']}'
+            completed: '" . addslashes($filters['completed']) . "',
+            priority: '" . addslashes($filters['priority']) . "',
+            order_by: '" . addslashes($filters['order_by']) . "'
         };
         let currentPage = 1;
         let isLoading = false;
@@ -699,21 +702,20 @@ class TodoView {
                 const completedClass = isCompleted ? 'todo-completed' : '';
                 
                 html += `
-                    <li class='todo-item ${completedClass}' data-id='${todo.id}'>
+                    <li class='todo-item \${completedClass}' data-id='\${todo.id}'>
                         <div class='todo-content'>
                             <div class='todo-info'>
-                                <div class='todo-task'>${escapeHtml(todo.task)}</div>
-                                <div class='todo-description'>${escapeHtml(todo.description || '')}</div>
+                                <div class='todo-task'>\${escapeHtml(todo.task)}</div>
+                                <div class='todo-description'>\${escapeHtml(todo.description || '')}</div>
                                 <div class='todo-meta'>
-                                    <span class='priority ${priorityClass}'>${priorityText} Priority</span>
-                                    ${todo.due_date ? `<span class='${dueClass}'>📅 ${formatDate(todo.due_date)}</span>` : ''}
-                                    ${todo.category_id ? `<span class='category'>📁 Category</span>` : ''}
+                                    <span class='priority \${priorityClass}'>\${priorityText} Priority</span>
+                                    \${todo.due_date ? `<span class='\${dueClass}'>📅 \${formatDate(todo.due_date)}</span>` : ''}
                                 </div>
                             </div>
                             <div class='todo-actions'>
-                                <button class='btn-icon btn-toggle' onclick='toggleTodo(${todo.id})'>✓</button>
-                                <button class='btn-icon btn-edit' onclick='editTodo(${todo.id})'>✎</button>
-                                <button class='btn-icon btn-delete' onclick='deleteTodo(${todo.id})'>🗑</button>
+                                <button class='btn-icon btn-toggle' onclick='toggleTodo(\${todo.id})'>✓</button>
+                                <button class='btn-icon btn-edit' onclick='editTodo(\${todo.id})'>✎</button>
+                                <button class='btn-icon btn-delete' onclick='deleteTodo(\${todo.id})'>🗑</button>
                             </div>
                         </div>
                     </li>
@@ -736,7 +738,7 @@ class TodoView {
             
             // Previous button
             if (currentPage > 1) {
-                html += `<button class='filter-btn' onclick='loadTodos(${currentPage - 1})'>← Previous</button>`;
+                html += `<button class='filter-btn' onclick='loadTodos(\${currentPage - 1})'>← Previous</button>`;
             }
             
             // Page numbers
@@ -750,17 +752,17 @@ class TodoView {
             
             for (let i = startPage; i <= endPage; i++) {
                 const activeClass = i === currentPage ? 'active' : '';
-                html += `<button class='filter-btn ${activeClass}' onclick='loadTodos(${i})'>${i}</button>`;
+                html += `<button class='filter-btn \${activeClass}' onclick='loadTodos(\${i})'>\${i}</button>`;
             }
             
             if (endPage < totalPages) {
                 if (endPage < totalPages - 1) html += `<span style='padding: 0 10px;'>...</span>`;
-                html += `<button class='filter-btn' onclick='loadTodos(${totalPages})'>${totalPages}</button>`;
+                html += `<button class='filter-btn' onclick='loadTodos(\${totalPages})'>\${totalPages}</button>`;
             }
             
             // Next button
             if (currentPage < totalPages) {
-                html += `<button class='filter-btn' onclick='loadTodos(${currentPage + 1})'>Next →</button>`;
+                html += `<button class='filter-btn' onclick='loadTodos(\${currentPage + 1})'>Next →</button>`;
             }
             
             html += '</div>';
@@ -775,7 +777,9 @@ class TodoView {
                 document.querySelectorAll('.filter-btn').forEach(btn => {
                     btn.classList.remove('active');
                 });
-                event.target.classList.add('active');
+                if (event && event.target) {
+                    event.target.classList.add('active');
+                }
             } else if (filterType === 'priority') {
                 currentFilters.priority = value;
             } else if (filterType === 'order_by') {
@@ -801,6 +805,7 @@ class TodoView {
             }
             
             const formData = new FormData();
+            formData.append('csrf_token', csrfToken);
             formData.append('task', task);
             formData.append('description', document.getElementById('task_description').value);
             formData.append('priority', document.getElementById('task_priority').value);
@@ -842,6 +847,7 @@ class TodoView {
         // Toggle todo with AJAX
         async function toggleTodo(id) {
             const formData = new FormData();
+            formData.append('csrf_token', csrfToken);
             formData.append('id', id);
             
             try {
@@ -857,7 +863,7 @@ class TodoView {
                 
                 if (data.success) {
                     // Update the todo item UI without reload
-                    const todoItem = document.querySelector(`li[data-id='${id}']`);
+                    const todoItem = document.querySelector(`li[data-id='\${id}']`);
                     if (todoItem) {
                         todoItem.classList.toggle('todo-completed');
                         // Update stats
@@ -874,6 +880,7 @@ class TodoView {
             if (!confirm('Are you sure you want to delete this task?')) return;
             
             const formData = new FormData();
+            formData.append('csrf_token', csrfToken);
             formData.append('id', id);
             
             try {
@@ -891,6 +898,8 @@ class TodoView {
                     loadTodos(currentPage);
                     updateStats();
                     showNotification('Task deleted successfully!', 'success');
+                } else {
+                    showNotification(data.message || 'Error deleting task', 'error');
                 }
             } catch (error) {
                 console.error('Error:', error);
@@ -909,6 +918,7 @@ class TodoView {
             }
             
             const formData = new FormData();
+            formData.append('csrf_token', csrfToken);
             formData.append('todo_id', todoId);
             formData.append('task', task);
             formData.append('description', document.getElementById('edit_description').value);
@@ -933,7 +943,7 @@ class TodoView {
                     updateStats();
                     showNotification('Task updated successfully!', 'success');
                 } else {
-                    showNotification('Error updating task', 'error');
+                    showNotification(data.message || 'Error updating task', 'error');
                 }
             } catch (error) {
                 console.error('Error:', error);
@@ -943,9 +953,8 @@ class TodoView {
         
         // Edit todo (fetch and populate modal)
         async function editTodo(id) {
-            // Fetch todo details via AJAX
             try {
-                const response = await fetch(`index.php?action=get_todo&id=${id}`);
+                const response = await fetch(`index.php?action=get_todo&id=\${id}`);
                 const data = await response.json();
                 
                 if (data.success && data.todo) {
@@ -956,6 +965,8 @@ class TodoView {
                     document.getElementById('edit_due_date').value = data.todo.due_date || '';
                     document.getElementById('edit_category').value = data.todo.category_id || '';
                     document.getElementById('editModal').style.display = 'block';
+                } else {
+                    showNotification('Error loading task details', 'error');
                 }
             } catch (error) {
                 console.error('Error:', error);
@@ -974,19 +985,19 @@ class TodoView {
                     if (statsContainer) {
                         statsContainer.innerHTML = `
                             <div class='stat-card'>
-                                <div class='stat-number'>${data.stats.total}</div>
+                                <div class='stat-number'>\${data.stats.total}</div>
                                 <div class='stat-label'>Total Tasks</div>
                             </div>
                             <div class='stat-card'>
-                                <div class='stat-number'>${data.stats.completed}</div>
+                                <div class='stat-number'>\${data.stats.completed}</div>
                                 <div class='stat-label'>Completed</div>
                             </div>
                             <div class='stat-card'>
-                                <div class='stat-number'>${data.stats.pending}</div>
+                                <div class='stat-number'>\${data.stats.pending}</div>
                                 <div class='stat-label'>Pending</div>
                             </div>
                             <div class='stat-card'>
-                                <div class='stat-number'>${data.stats.high_priority}</div>
+                                <div class='stat-number'>\${data.stats.high_priority}</div>
                                 <div class='stat-label'>High Priority</div>
                             </div>
                         `;
@@ -1012,7 +1023,7 @@ class TodoView {
         
         function showNotification(message, type) {
             const notification = document.createElement('div');
-            notification.className = `notification notification-${type}`;
+            notification.className = `notification notification-\${type}`;
             notification.textContent = message;
             
             document.body.appendChild(notification);
@@ -1051,6 +1062,7 @@ class TodoView {
             <h2>Manage Categories</h2>
             
             <form method='POST'>
+                <input type='hidden' name='csrf_token' value='" . htmlspecialchars($_SESSION['csrf_token']) . "'>
                 <div class='form-group'>
                     <input type='text' name='name' placeholder='Category name' required>
                 </div>
@@ -1070,10 +1082,10 @@ class TodoView {
             <li class='todo-item'>
                 <div class='todo-content'>
                     <div class='todo-info'>
-                        <div class='todo-task' style='color: {$category['color']};'>{$category['name']}</div>
+                        <div class='todo-task' style='color: " . htmlspecialchars($category['color']) . ";'>" . htmlspecialchars($category['name']) . "</div>
                     </div>
                     <div class='todo-actions'>
-                        <a href='?action=categories&delete={$category['id']}' class='btn-icon btn-delete' style='text-decoration: none; color: white;' onclick='return confirm(\"Delete this category?\")'>Delete</a>
+                        <a href='?action=categories&delete=" . (int)$category['id'] . "' class='btn-icon btn-delete' style='text-decoration: none; color: white;' onclick='return confirm(\"Delete this category? Tasks in this category will lose their category.\")'>Delete</a>
                     </div>
                 </div>
             </li>
@@ -1150,7 +1162,7 @@ class TodoView {
         echo "
         <div class='card'>
             <div class='alert alert-$type'>
-                <h3>$message</h3>
+                <h3>" . htmlspecialchars($message) . "</h3>
             </div>
             <a href='javascript:history.back()' style='color: #667eea;'>Go Back</a>
         </div>

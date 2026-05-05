@@ -2,7 +2,16 @@
 require_once 'view.php';
 require_once 'model.php';
 
+// Secure session configuration
+ini_set('session.cookie_httponly', 1);
+ini_set('session.use_strict_mode', 1);
+ini_set('session.cookie_samesite', 'Strict');
 session_start();
+
+// Generate CSRF token if not exists
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 class TodoController {
     private $model;
@@ -19,9 +28,17 @@ class TodoController {
             if (isset($_COOKIE['session_token'])) {
                 $user = $this->model->validateSession($_COOKIE['session_token']);
                 if ($user) {
+                    session_regenerate_id(true);
                     $_SESSION['user'] = $user;
                     $_SESSION['user_id'] = $user['id'];
                 }
+            }
+            
+            // Validate CSRF for state-changing POST requests (except login/register)
+            if ($_SERVER['REQUEST_METHOD'] === 'POST' && 
+                !in_array($action, ['login', 'register']) &&
+                (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token'])) {
+                throw new Exception('Invalid security token');
             }
             
             // Handle AJAX requests separately for better performance
@@ -65,6 +82,9 @@ class TodoController {
                 case 'get_todos':
                     $this->handleGetTodos();
                     break;
+                case 'get_todo':
+                    $this->handleGetTodo();
+                    break;
                 case 'get_stats':
                     $this->handleGetStats();
                     break;
@@ -104,10 +124,20 @@ class TodoController {
             case 'get_stats':
                 $this->ajaxGetStats();
                 break;
+            case 'get_todo':
+                $this->ajaxGetTodo();
+                break;
             default:
                 echo json_encode(['success' => false, 'message' => 'Invalid action']);
         }
         exit;
+    }
+    
+    private function validateCsrfAjax() {
+        if (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token']) {
+            echo json_encode(['success' => false, 'message' => 'Invalid security token']);
+            exit;
+        }
     }
     
     private function ajaxGetTodos() {
@@ -130,50 +160,77 @@ class TodoController {
         ]);
     }
     
-    private function ajaxToggleTodo() {
+    private function ajaxGetTodo() {
         $this->requireLogin();
         
-        if (isset($_POST['id'])) {
-            $result = $this->model->toggleComplete($_POST['id'], $_SESSION['user_id']);
-            echo json_encode(['success' => true, 'completed' => $result['is_completed']]);
+        if (isset($_GET['id'])) {
+            $todo = $this->model->getTodoById((int)$_GET['id'], $_SESSION['user_id']);
+            if ($todo) {
+                echo json_encode(['success' => true, 'todo' => $todo]);
+            } else {
+                echo json_encode(['success' => false, 'message' => 'Todo not found']);
+            }
         } else {
-            echo json_encode(['success' => false]);
+            echo json_encode(['success' => false, 'message' => 'No ID provided']);
+        }
+    }
+    
+    private function ajaxToggleTodo() {
+        $this->requireLogin();
+        $this->validateCsrfAjax();
+        
+        if (isset($_POST['id'])) {
+            $result = $this->model->toggleComplete((int)$_POST['id'], $_SESSION['user_id']);
+            if ($result) {
+                echo json_encode(['success' => true, 'completed' => $result['is_completed'] === 't']);
+            } else {
+                echo json_encode(['success' => false, 'message' => 'Failed to toggle task']);
+            }
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Missing todo ID']);
         }
     }
     
     private function ajaxAddTodo() {
         $this->requireLogin();
+        $this->validateCsrfAjax();
         
         $userId = $_SESSION['user_id'];
-        $task = trim($_POST['task']);
+        $task = trim($_POST['task'] ?? '');
         $description = trim($_POST['description'] ?? '');
         $dueDate = !empty($_POST['due_date']) ? $_POST['due_date'] : null;
-        $priority = $_POST['priority'] ?? 1;
-        $categoryId = !empty($_POST['category_id']) ? $_POST['category_id'] : null;
+        $priority = isset($_POST['priority']) ? (int)$_POST['priority'] : 2;
+        $categoryId = !empty($_POST['category_id']) ? (int)$_POST['category_id'] : null;
         
-        $todoId = $this->model->addTodo($userId, $task, $description, $dueDate, $priority, $categoryId);
-        
-        if ($todoId) {
-            $newTodo = $this->model->getTodoById($todoId, $userId);
-            echo json_encode(['success' => true, 'todo' => $newTodo]);
-        } else {
-            echo json_encode(['success' => false, 'message' => 'Failed to add task']);
+        try {
+            $todoId = $this->model->addTodo($userId, $task, $description, $dueDate, $priority, $categoryId);
+            
+            if ($todoId) {
+                $newTodo = $this->model->getTodoById($todoId, $userId);
+                echo json_encode(['success' => true, 'todo' => $newTodo]);
+            } else {
+                echo json_encode(['success' => false, 'message' => 'Failed to add task']);
+            }
+        } catch (Exception $e) {
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
         }
     }
     
     private function ajaxDeleteTodo() {
         $this->requireLogin();
+        $this->validateCsrfAjax();
         
         if (isset($_POST['id'])) {
-            $result = $this->model->deleteTodo($_POST['id'], $_SESSION['user_id']);
+            $result = $this->model->deleteTodo((int)$_POST['id'], $_SESSION['user_id']);
             echo json_encode(['success' => $result]);
         } else {
-            echo json_encode(['success' => false]);
+            echo json_encode(['success' => false, 'message' => 'Missing todo ID']);
         }
     }
     
     private function ajaxUpdateTodo() {
         $this->requireLogin();
+        $this->validateCsrfAjax();
         
         if (isset($_POST['todo_id'])) {
             $updates = [];
@@ -181,18 +238,28 @@ class TodoController {
             
             foreach ($allowedFields as $field) {
                 if (isset($_POST[$field])) {
-                    $updates[$field] = $_POST[$field];
+                    $value = $_POST[$field];
+                    if ($field === 'priority') {
+                        $value = (int)$value;
+                    } elseif ($field === 'category_id' && !empty($value)) {
+                        $value = (int)$value;
+                    } elseif ($field === 'is_completed') {
+                        $value = $value === 'true' || $value === '1' || $value === true;
+                    }
+                    $updates[$field] = $value;
                 }
             }
             
-            $result = $this->model->updateTodo($_POST['todo_id'], $_SESSION['user_id'], $updates);
+            $result = $this->model->updateTodo((int)$_POST['todo_id'], $_SESSION['user_id'], $updates);
             
             if ($result) {
-                $updatedTodo = $this->model->getTodoById($_POST['todo_id'], $_SESSION['user_id']);
+                $updatedTodo = $this->model->getTodoById((int)$_POST['todo_id'], $_SESSION['user_id']);
                 echo json_encode(['success' => true, 'todo' => $updatedTodo]);
             } else {
-                echo json_encode(['success' => false]);
+                echo json_encode(['success' => false, 'message' => 'Failed to update task']);
             }
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Missing todo ID']);
         }
     }
     
@@ -203,20 +270,39 @@ class TodoController {
         echo json_encode([
             'success' => true,
             'stats' => [
-                'total' => $stats['tasks']['total'],
-                'completed' => $stats['tasks']['completed'],
-                'pending' => $stats['tasks']['pending'],
-                'high_priority' => isset($stats['by_priority'][1]) ? $stats['by_priority'][1] : 0
+                'total' => (int)$stats['tasks']['total'],
+                'completed' => (int)$stats['tasks']['completed'],
+                'pending' => (int)$stats['tasks']['pending'],
+                'high_priority' => isset($stats['by_priority'][1]) ? (int)$stats['by_priority'][1] : 0
             ]
         ]);
     }
     
     private function getFilters() {
+        $allowedCompleted = ['all', 'pending', 'completed'];
+        $completed = $_GET['completed'] ?? 'all';
+        if (!in_array($completed, $allowedCompleted)) {
+            $completed = 'all';
+        }
+        
+        $priority = isset($_GET['priority']) ? (int)$_GET['priority'] : 0;
+        if ($priority < 0 || $priority > 3) {
+            $priority = 0;
+        }
+        
+        $category = isset($_GET['category']) ? (int)$_GET['category'] : 0;
+        
+        $allowedOrderBy = ['priority ASC, created_at DESC', 'created_at DESC', 'due_date ASC NULLS LAST'];
+        $order_by = $_GET['order_by'] ?? 'priority ASC, created_at DESC';
+        if (!in_array($order_by, $allowedOrderBy)) {
+            $order_by = 'priority ASC, created_at DESC';
+        }
+        
         return [
-            'completed' => $_GET['completed'] ?? 'all',
-            'priority' => isset($_GET['priority']) ? (int)$_GET['priority'] : 0,
-            'category' => isset($_GET['category']) ? (int)$_GET['category'] : 0,
-            'order_by' => $_GET['order_by'] ?? 'priority ASC, created_at DESC'
+            'completed' => $completed,
+            'priority' => $priority,
+            'category' => $category,
+            'order_by' => $order_by
         ];
     }
     
@@ -251,11 +337,20 @@ class TodoController {
             $result = $this->model->loginUser($username, $password, $ip, $userAgent);
             
             if ($result) {
+                session_regenerate_id(true);
                 $_SESSION['user'] = $result['user'];
                 $_SESSION['user_id'] = $result['user']['id'];
+                $_SESSION['login_time'] = time();
                 
-                // Set session cookie
-                setcookie('session_token', $result['session_token'], time() + (86400 * 7), "/", "", false, true);
+                // Set secure session cookie
+                setcookie('session_token', $result['session_token'], [
+                    'expires' => time() + (86400 * 7),
+                    'path' => '/',
+                    'domain' => '',
+                    'secure' => true,
+                    'httponly' => true,
+                    'samesite' => 'Strict'
+                ]);
                 
                 header('Location: index.php?action=dashboard');
                 exit;
@@ -302,6 +397,18 @@ class TodoController {
         exit;
     }
     
+    private function handleGetTodo() {
+        $this->requireLogin();
+        
+        if (isset($_GET['id'])) {
+            $todo = $this->model->getTodoById((int)$_GET['id'], $_SESSION['user_id']);
+            echo json_encode(['success' => true, 'todo' => $todo]);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'No ID provided']);
+        }
+        exit;
+    }
+    
     private function handleGetStats() {
         $this->requireLogin();
         
@@ -309,10 +416,10 @@ class TodoController {
         echo json_encode([
             'success' => true,
             'stats' => [
-                'total' => $stats['tasks']['total'],
-                'completed' => $stats['tasks']['completed'],
-                'pending' => $stats['tasks']['pending'],
-                'high_priority' => isset($stats['by_priority'][1]) ? $stats['by_priority'][1] : 0
+                'total' => (int)$stats['tasks']['total'],
+                'completed' => (int)$stats['tasks']['completed'],
+                'pending' => (int)$stats['tasks']['pending'],
+                'high_priority' => isset($stats['by_priority'][1]) ? (int)$stats['by_priority'][1] : 0
             ]
         ]);
         exit;
@@ -326,8 +433,8 @@ class TodoController {
             $task = trim($_POST['task']);
             $description = trim($_POST['description'] ?? '');
             $dueDate = !empty($_POST['due_date']) ? $_POST['due_date'] : null;
-            $priority = $_POST['priority'] ?? 1;
-            $categoryId = !empty($_POST['category_id']) ? $_POST['category_id'] : null;
+            $priority = isset($_POST['priority']) ? (int)$_POST['priority'] : 2;
+            $categoryId = !empty($_POST['category_id']) ? (int)$_POST['category_id'] : null;
             
             $this->model->addTodo($userId, $task, $description, $dueDate, $priority, $categoryId);
             $_SESSION['success_message'] = "Task added successfully!";
@@ -341,9 +448,9 @@ class TodoController {
         $this->requireLogin();
         
         if (isset($_GET['id'])) {
-            $result = $this->model->toggleComplete($_GET['id'], $_SESSION['user_id']);
+            $result = $this->model->toggleComplete((int)$_GET['id'], $_SESSION['user_id']);
             header('Content-Type: application/json');
-            echo json_encode(['success' => true, 'completed' => $result['is_completed']]);
+            echo json_encode(['success' => true, 'completed' => $result['is_completed'] === 't']);
             exit;
         }
         
@@ -361,7 +468,13 @@ class TodoController {
             
             foreach ($allowedFields as $field) {
                 if (isset($_POST[$field])) {
-                    $updates[$field] = $_POST[$field];
+                    $value = $_POST[$field];
+                    if ($field === 'priority') {
+                        $value = (int)$value;
+                    } elseif ($field === 'category_id' && !empty($value)) {
+                        $value = (int)$value;
+                    }
+                    $updates[$field] = $value;
                 }
             }
             
@@ -369,7 +482,7 @@ class TodoController {
                 $updates['is_completed'] = $_POST['is_completed'] === 'true';
             }
             
-            $this->model->updateTodo($_POST['todo_id'], $_SESSION['user_id'], $updates);
+            $this->model->updateTodo((int)$_POST['todo_id'], $_SESSION['user_id'], $updates);
             $_SESSION['success_message'] = "Task updated successfully!";
         }
         
@@ -381,7 +494,7 @@ class TodoController {
         $this->requireLogin();
         
         if (isset($_GET['id'])) {
-            $this->model->deleteTodo($_GET['id'], $_SESSION['user_id']);
+            $this->model->deleteTodo((int)$_GET['id'], $_SESSION['user_id']);
             $_SESSION['success_message'] = "Task deleted successfully!";
         }
         
@@ -395,14 +508,16 @@ class TodoController {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $name = trim($_POST['name']);
             $color = $_POST['color'] ?? '#3498db';
-            $this->model->addCategory($_SESSION['user_id'], $name, $color);
-            $_SESSION['success_message'] = "Category added successfully!";
+            if (!empty($name)) {
+                $this->model->addCategory($_SESSION['user_id'], $name, $color);
+                $_SESSION['success_message'] = "Category added successfully!";
+            }
             header('Location: index.php?action=categories');
             exit;
         }
         
         if (isset($_GET['delete'])) {
-            $this->model->deleteCategory($_GET['delete'], $_SESSION['user_id']);
+            $this->model->deleteCategory((int)$_GET['delete'], $_SESSION['user_id']);
             $_SESSION['success_message'] = "Category deleted successfully!";
             header('Location: index.php?action=categories');
             exit;
@@ -422,10 +537,19 @@ class TodoController {
     private function handleLogout() {
         if (isset($_COOKIE['session_token'])) {
             $this->model->logoutSession($_COOKIE['session_token']);
-            setcookie('session_token', '', time() - 3600, "/");
+            setcookie('session_token', '', [
+                'expires' => time() - 3600,
+                'path' => '/',
+                'secure' => true,
+                'httponly' => true,
+                'samesite' => 'Strict'
+            ]);
         }
         
         $_SESSION = [];
+        if (isset($_COOKIE[session_name()])) {
+            setcookie(session_name(), '', time() - 3600, '/');
+        }
         session_destroy();
         header('Location: index.php?action=login');
         exit;
