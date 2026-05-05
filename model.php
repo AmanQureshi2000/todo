@@ -123,7 +123,8 @@ class TodoModel {
         
         if (isset($filters['completed']) && $filters['completed'] !== 'all') {
             $conditions[] = "is_completed = $" . $paramIndex;
-            $params[] = ($filters['completed'] === 'completed');
+            // PostgreSQL expects boolean TRUE/FALSE, not 't'/'f' strings in parameters
+            $params[] = ($filters['completed'] === 'completed') ? true : false;
             $paramIndex++;
         }
         
@@ -182,7 +183,7 @@ class TodoModel {
         
         if (isset($filters['completed']) && $filters['completed'] !== 'all') {
             $conditions[] = "is_completed = $" . $paramIndex;
-            $params[] = ($filters['completed'] === 'completed');
+            $params[] = ($filters['completed'] === 'completed') ? true : false;
             $paramIndex++;
         }
         

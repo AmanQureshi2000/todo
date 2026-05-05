@@ -529,9 +529,9 @@ class TodoView {
             <div class='card'>
                 <h2>My Tasks</h2>
                 <div class='filter-bar'>
-                    <button class='filter-btn " . ($filters['completed'] === 'all' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"all\")'>All</button>
-                    <button class='filter-btn " . ($filters['completed'] === 'pending' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"pending\")'>Pending</button>
-                    <button class='filter-btn " . ($filters['completed'] === 'completed' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"completed\")'>Completed</button>
+                    <button class='filter-btn " . ($filters['completed'] === 'all' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"all\", event)'>All</button>
+<button class='filter-btn " . ($filters['completed'] === 'pending' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"pending\", event)'>Pending</button>
+<button class='filter-btn " . ($filters['completed'] === 'completed' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"completed\", event)'>Completed</button>
                     
                     <select id='priority_filter' onchange='applyFilter(\"priority\", this.value)'>
                         <option value='0'>All Priorities</option>
@@ -770,15 +770,17 @@ class TodoView {
         }
         
         // Apply filter with debounce
-        const applyFilter = debounce(function(filterType, value) {
+        const applyFilter = debounce(function(filterType, value,event=null) {
             if (filterType === 'completed') {
                 currentFilters.completed = value;
                 // Update active button states
                 document.querySelectorAll('.filter-btn').forEach(btn => {
                     btn.classList.remove('active');
                 });
-                if (event && event.target) {
-                    event.target.classList.add('active');
+                // Find the clicked button and add active class
+                const activeButtons = document.querySelectorAll(`.filter-btn[onclick*='applyFilter('completed', '${value}')']`);
+                if (activeButtons.length > 0) {
+                    activeButtons[0].classList.add('active');
                 }
             } else if (filterType === 'priority') {
                 currentFilters.priority = value;
