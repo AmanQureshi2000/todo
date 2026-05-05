@@ -530,8 +530,8 @@ class TodoView {
                 <h2>My Tasks</h2>
                 <div class='filter-bar'>
                     <button class='filter-btn " . ($filters['completed'] === 'all' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"all\", event)'>All</button>
-<button class='filter-btn " . ($filters['completed'] === 'pending' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"pending\", event)'>Pending</button>
-<button class='filter-btn " . ($filters['completed'] === 'completed' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"completed\", event)'>Completed</button>
+                    <button class='filter-btn " . ($filters['completed'] === 'pending' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"pending\", event)'>Pending</button>
+                    <button class='filter-btn " . ($filters['completed'] === 'completed' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"completed\", event)'>Completed</button>
                     
                     <select id='priority_filter' onchange='applyFilter(\"priority\", this.value)'>
                         <option value='0'>All Priorities</option>
@@ -645,13 +645,16 @@ class TodoView {
             isLoading = true;
             
             const container = document.getElementById('todos-container');
-            container.innerHTML = '<div class=\"loading\">Loading tasks...</div>';
+            if (container) container.innerHTML = '<div class=\"loading\">Loading tasks...</div>';
             
             try {
+                // Build URL with filters
                 const params = new URLSearchParams({
                     action: 'get_todos',
                     page: page,
-                    ...currentFilters
+                    completed: currentFilters.completed,
+                    priority: currentFilters.priority,
+                    order_by: currentFilters.order_by
                 });
                 
                 const response = await fetch(`index.php?\${params.toString()}`);
@@ -659,15 +662,15 @@ class TodoView {
                 
                 if (data.success) {
                     renderTodos(data.todos);
-                    totalPages = data.total_pages;
+                    totalPages = data.total_pages || 1;
                     renderPagination(totalPages, page);
                     currentPage = page;
                 } else {
-                    container.innerHTML = '<div class=\"loading\" style=\"color: red;\">Error loading tasks</div>';
+                    if (container) container.innerHTML = '<div class=\"loading\" style=\"color: red;\">Error loading tasks</div>';
                 }
             } catch (error) {
                 console.error('Error:', error);
-                container.innerHTML = '<div class=\"loading\" style=\"color: red;\">Error loading tasks</div>';
+                if (container) container.innerHTML = '<div class=\"loading\" style=\"color: red;\">Error loading tasks</div>';
             } finally {
                 isLoading = false;
             }
@@ -729,6 +732,8 @@ class TodoView {
         // Render pagination
         function renderPagination(totalPages, currentPage) {
             const paginationDiv = document.getElementById('pagination');
+            if (!paginationDiv) return;
+            
             if (totalPages <= 1) {
                 paginationDiv.innerHTML = '';
                 return;
@@ -769,19 +774,21 @@ class TodoView {
             paginationDiv.innerHTML = html;
         }
         
-        // Apply filter with debounce
-        const applyFilter = debounce(function(filterType, value,event=null) {
+        // Fixed applyFilter function
+        const applyFilter = debounce(function(filterType, value, event = null) {
             if (filterType === 'completed') {
                 currentFilters.completed = value;
                 // Update active button states
                 document.querySelectorAll('.filter-btn').forEach(btn => {
                     btn.classList.remove('active');
+                    // Check if this button should be active based on its text content
+                    const btnText = btn.textContent.trim().toLowerCase();
+                    if ((value === 'all' && btnText === 'all') ||
+                        (value === 'pending' && btnText === 'pending') ||
+                        (value === 'completed' && btnText === 'completed')) {
+                        btn.classList.add('active');
+                    }
                 });
-                // Find the clicked button and add active class
-                const activeButtons = document.querySelectorAll(`.filter-btn[onclick*='applyFilter('completed', '${value}')']`);
-                if (activeButtons.length > 0) {
-                    activeButtons[0].classList.add('active');
-                }
             } else if (filterType === 'priority') {
                 currentFilters.priority = value;
             } else if (filterType === 'order_by') {
@@ -798,9 +805,12 @@ class TodoView {
             loadTodos(1);
         }, 300);
         
-        // Add task with AJAX
+        // Fixed addTask function
         async function addTask() {
-            const task = document.getElementById('task_title').value;
+            const taskInput = document.getElementById('task_title');
+            if (!taskInput) return;
+            
+            const task = taskInput.value;
             if (!task.trim()) {
                 showNotification('Please enter a task', 'error');
                 return;
@@ -809,10 +819,18 @@ class TodoView {
             const formData = new FormData();
             formData.append('csrf_token', csrfToken);
             formData.append('task', task);
-            formData.append('description', document.getElementById('task_description').value);
-            formData.append('priority', document.getElementById('task_priority').value);
-            formData.append('due_date', document.getElementById('task_due_date').value);
-            formData.append('category_id', document.getElementById('task_category').value);
+            
+            const description = document.getElementById('task_description');
+            if (description) formData.append('description', description.value);
+            
+            const priority = document.getElementById('task_priority');
+            if (priority) formData.append('priority', priority.value);
+            
+            const dueDate = document.getElementById('task_due_date');
+            if (dueDate && dueDate.value) formData.append('due_date', dueDate.value);
+            
+            const category = document.getElementById('task_category');
+            if (category && category.value) formData.append('category_id', category.value);
             
             try {
                 const response = await fetch('index.php?action=add_todo', {
@@ -827,11 +845,11 @@ class TodoView {
                 
                 if (data.success) {
                     // Clear form
-                    document.getElementById('task_title').value = '';
-                    document.getElementById('task_description').value = '';
-                    document.getElementById('task_due_date').value = '';
-                    document.getElementById('task_priority').value = '2';
-                    document.getElementById('task_category').value = '';
+                    if (taskInput) taskInput.value = '';
+                    if (description) description.value = '';
+                    if (dueDate) dueDate.value = '';
+                    if (priority) priority.value = '2';
+                    if (category) category.value = '';
                     
                     // Reload current page
                     loadTodos(currentPage);

@@ -2,17 +2,6 @@
 require_once 'view.php';
 require_once 'model.php';
 
-// Secure session configuration
-ini_set('session.cookie_httponly', 1);
-ini_set('session.use_strict_mode', 1);
-ini_set('session.cookie_samesite', 'Strict');
-session_start();
-
-// Generate CSRF token if not exists
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
 class TodoController {
     private $model;
     private $view;
@@ -24,8 +13,8 @@ class TodoController {
     
     public function handleRequest($action) {
         try {
-            // Check for session token in cookie
-            if (isset($_COOKIE['session_token'])) {
+            // Check for session token in cookie (moved from top)
+            if (isset($_COOKIE['session_token']) && !isset($_SESSION['user'])) {
                 $user = $this->model->validateSession($_COOKIE['session_token']);
                 if ($user) {
                     session_regenerate_id(true);
@@ -36,14 +25,24 @@ class TodoController {
             
             // Validate CSRF for state-changing POST requests (except login/register)
             if ($_SERVER['REQUEST_METHOD'] === 'POST' && 
-                !in_array($action, ['login', 'register']) &&
-                (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token'])) {
-                throw new Exception('Invalid security token');
+                !in_array($action, ['login', 'register'])) {
+                
+                // Get CSRF token from POST or JSON
+                $csrf_token = $_POST['csrf_token'] ?? null;
+                
+                // Check for JSON input
+                if (!$csrf_token && $this->isJsonRequest()) {
+                    $input = json_decode(file_get_contents('php://input'), true);
+                    $csrf_token = $input['csrf_token'] ?? null;
+                }
+                
+                if (!$csrf_token || $csrf_token !== ($_SESSION['csrf_token'] ?? null)) {
+                    throw new Exception('Invalid security token');
+                }
             }
             
             // Handle AJAX requests separately for better performance
-            if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && 
-                strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest') {
+            if ($this->isAjaxRequest()) {
                 $this->handleAjaxRequest($action);
                 return;
             }
@@ -93,7 +92,7 @@ class TodoController {
                     break;
             }
         } catch (Exception $e) {
-            if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])) {
+            if ($this->isAjaxRequest()) {
                 header('Content-Type: application/json');
                 echo json_encode(['success' => false, 'message' => $e->getMessage()]);
                 exit;
@@ -102,39 +101,25 @@ class TodoController {
         }
     }
     
-    private function handleAjaxRequest($action) {
-        header('Content-Type: application/json');
-        
-        switch ($action) {
-            case 'get_todos':
-                $this->ajaxGetTodos();
-                break;
-            case 'toggle_todo':
-                $this->ajaxToggleTodo();
-                break;
-            case 'add_todo':
-                $this->ajaxAddTodo();
-                break;
-            case 'delete_todo':
-                $this->ajaxDeleteTodo();
-                break;
-            case 'update_todo':
-                $this->ajaxUpdateTodo();
-                break;
-            case 'get_stats':
-                $this->ajaxGetStats();
-                break;
-            case 'get_todo':
-                $this->ajaxGetTodo();
-                break;
-            default:
-                echo json_encode(['success' => false, 'message' => 'Invalid action']);
-        }
-        exit;
+    private function isAjaxRequest() {
+        return !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && 
+               strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest';
     }
     
+    private function isJsonRequest() {
+        return isset($_SERVER['CONTENT_TYPE']) && 
+               strpos($_SERVER['CONTENT_TYPE'], 'application/json') !== false;
+    }
+    
+    // Rest of the methods remain the same but add this helper method for AJAX validation
     private function validateCsrfAjax() {
-        if (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token']) {
+        $csrf_token = $_POST['csrf_token'] ?? null;
+        if ($this->isJsonRequest()) {
+            $input = json_decode(file_get_contents('php://input'), true);
+            $csrf_token = $input['csrf_token'] ?? null;
+        }
+        
+        if (!$csrf_token || $csrf_token !== ($_SESSION['csrf_token'] ?? null)) {
             echo json_encode(['success' => false, 'message' => 'Invalid security token']);
             exit;
         }

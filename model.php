@@ -123,7 +123,6 @@ class TodoModel {
         
         if (isset($filters['completed']) && $filters['completed'] !== 'all') {
             $conditions[] = "is_completed = $" . $paramIndex;
-            // PostgreSQL expects boolean TRUE/FALSE, not 't'/'f' strings in parameters
             $params[] = ($filters['completed'] === 'completed') ? true : false;
             $paramIndex++;
         }
@@ -140,22 +139,22 @@ class TodoModel {
             $paramIndex++;
         }
         
-        // Secure ORDER BY with whitelist
+        // Secure ORDER BY with whitelist - FIXED
         $allowedOrderBy = [
-            'priority ASC, created_at DESC',
-            'created_at DESC',
-            'due_date ASC NULLS LAST'
+            'priority ASC, created_at DESC' => 'priority ASC, created_at DESC',
+            'created_at DESC' => 'created_at DESC',
+            'due_date ASC NULLS LAST' => 'due_date ASC NULLS LAST'
         ];
-        $orderBy = isset($filters['order_by']) && in_array($filters['order_by'], $allowedOrderBy) 
-            ? $filters['order_by'] 
-            : 'priority ASC, created_at DESC';
+        
+        $orderByKey = $filters['order_by'] ?? 'priority ASC, created_at DESC';
+        $orderBy = isset($allowedOrderBy[$orderByKey]) ? $allowedOrderBy[$orderByKey] : $allowedOrderBy['priority ASC, created_at DESC'];
         
         // Use explicit column names instead of SELECT *
         $query = "SELECT id, task, description, is_completed, due_date, priority, category_id, 
                          created_at, completed_at 
                   FROM todos 
                   WHERE " . implode(" AND ", $conditions) . " 
-                  ORDER BY $orderBy 
+                  ORDER BY " . pg_escape_string($this->db, $orderBy) . "
                   LIMIT $" . $paramIndex . " OFFSET $" . ($paramIndex + 1);
         
         $params[] = $limit;
@@ -235,7 +234,7 @@ class TodoModel {
             if (in_array($field, $allowedFields)) {
                 if ($field === 'is_completed') {
                     $setParts[] = "$field = $" . $paramIndex;
-                    $params[] = $value ? 't' : 'f';
+                    $params[] = $value ? true : false;
                     $paramIndex++;
                     $setParts[] = "completed_at = $" . $paramIndex;
                     $params[] = $value ? date('Y-m-d H:i:s') : null;
@@ -277,6 +276,8 @@ class TodoModel {
         $result = pg_query_params($this->db, $query, [$todoId, $userId]);
         
         if ($result && ($row = pg_fetch_assoc($result))) {
+            // Convert PostgreSQL boolean to PHP boolean
+            $row['is_completed'] = $row['is_completed'] === 't' || $row['is_completed'] === true;
             return $row;
         }
         
@@ -329,10 +330,10 @@ class TodoModel {
     public function getUserStats($userId) {
         $stats = [];
         
-        // Optimized single query for basic stats
+        // Optimized single query for basic stats - FIXED boolean handling
         $query = "SELECT 
                     COUNT(*) as total,
-                    SUM(CASE WHEN is_completed THEN 1 ELSE 0 END) as completed,
+                    SUM(CASE WHEN is_completed = true THEN 1 ELSE 0 END) as completed,
                     SUM(CASE WHEN is_completed = false THEN 1 ELSE 0 END) as pending,
                     SUM(CASE WHEN priority = 1 AND is_completed = false THEN 1 ELSE 0 END) as high_priority
                   FROM todos WHERE user_id = $1";
