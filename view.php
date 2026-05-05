@@ -296,6 +296,50 @@ class TodoView {
                     width: 90%;
                 }
                 
+                .notification {
+                    position: fixed;
+                    top: 20px;
+                    right: 20px;
+                    padding: 15px 20px;
+                    border-radius: 5px;
+                    color: white;
+                    z-index: 9999;
+                    animation: slideIn 0.3s ease-out;
+                }
+                
+                .notification-success {
+                    background: #28a745;
+                }
+                
+                .notification-error {
+                    background: #dc3545;
+                }
+                
+                @keyframes slideIn {
+                    from {
+                        transform: translateX(100%);
+                        opacity: 0;
+                    }
+                    to {
+                        transform: translateX(0);
+                        opacity: 1;
+                    }
+                }
+                
+                .loading {
+                    text-align: center;
+                    padding: 40px;
+                    color: #666;
+                }
+                
+                .pagination {
+                    display: flex;
+                    justify-content: center;
+                    gap: 10px;
+                    margin-top: 20px;
+                    flex-wrap: wrap;
+                }
+                
                 @media (max-width: 768px) {
                     .todo-content {
                         flex-direction: column;
@@ -410,168 +454,61 @@ class TodoView {
         $this->pageEnd();
     }
     
-    public function renderDashboard($todos, $stats, $categories, $filters) {
+    public function renderDashboard($stats, $categories, $filters, $totalCount = 0) {
         $this->pageStart('Dashboard');
         $this->showMessages();
         
-        // Statistics
-        echo "
-        <div class='stats-grid'>
-            <div class='stat-card'>
-                <div class='stat-number'>{$stats['tasks']['total']}</div>
-                <div class='stat-label'>Total Tasks</div>
-            </div>
-            <div class='stat-card'>
-                <div class='stat-number'>{$stats['tasks']['completed']}</div>
-                <div class='stat-label'>Completed</div>
-            </div>
-            <div class='stat-card'>
-                <div class='stat-number'>{$stats['tasks']['pending']}</div>
-                <div class='stat-label'>Pending</div>
-            </div>
-            <div class='stat-card'>
-                <div class='stat-number'>" . (isset($stats['by_priority'][1]) ? $stats['by_priority'][1] : 0) . "</div>
-                <div class='stat-label'>High Priority</div>
-            </div>
-        </div>
-        ";
-        
-        // Add Task Form
-        echo "
-        <div class='card'>
-            <h2>Add New Task</h2>
-            <form method='POST' action='index.php?action=add_todo'>
-                <div class='form-group'>
-                    <input type='text' name='task' placeholder='Task title' required>
-                </div>
-                
-                <div class='form-group'>
-                    <textarea name='description' placeholder='Description (optional)'></textarea>
-                </div>
-                
-                <div class='form-group'>
-                    <select name='priority'>
-                        <option value='1'>High Priority</option>
-                        <option value='2' selected>Medium Priority</option>
-                        <option value='3'>Low Priority</option>
-                    </select>
-                </div>
-                
-                <div class='form-group'>
-                    <input type='date' name='due_date'>
-                </div>
-                
-                <div class='form-group'>
-                    <select name='category_id'>
-                        <option value=''>No Category</option>";
-        
-        foreach ($categories as $category) {
-            echo "<option value='{$category['id']}'>{$category['name']}</option>";
-        }
+        $limit = 20;
+        $totalPages = ceil($totalCount / $limit);
         
         echo "
-                    </select>
+        <div id='dashboard-app'>
+            <!-- Statistics Section -->
+            <div class='stats-grid' id='stats-container'>
+                <div class='stat-card'>
+                    <div class='stat-number'>{$stats['tasks']['total']}</div>
+                    <div class='stat-label'>Total Tasks</div>
                 </div>
-                
-                <button type='submit'>Add Task</button>
-            </form>
-        </div>
-        ";
-        
-        // Filters
-        echo "
-        <div class='card'>
-            <h2>My Tasks</h2>
-            <div class='filter-bar'>
-                <a href='?action=dashboard&completed=all' class='filter-btn " . ($filters['completed'] === 'all' ? 'active' : '') . "'>All</a>
-                <a href='?action=dashboard&completed=pending' class='filter-btn " . ($filters['completed'] === 'pending' ? 'active' : '') . "'>Pending</a>
-                <a href='?action=dashboard&completed=completed' class='filter-btn " . ($filters['completed'] === 'completed' ? 'active' : '') . "'>Completed</a>
-                
-                <select onchange='location.href=\"?action=dashboard&priority=\"+this.value+\"&completed={$filters['completed']}\"'>
-                    <option value='0'>All Priorities</option>
-                    <option value='1' " . ($filters['priority'] == 1 ? 'selected' : '') . ">High</option>
-                    <option value='2' " . ($filters['priority'] == 2 ? 'selected' : '') . ">Medium</option>
-                    <option value='3' " . ($filters['priority'] == 3 ? 'selected' : '') . ">Low</option>
-                </select>
+                <div class='stat-card'>
+                    <div class='stat-number'>{$stats['tasks']['completed']}</div>
+                    <div class='stat-label'>Completed</div>
+                </div>
+                <div class='stat-card'>
+                    <div class='stat-number'>{$stats['tasks']['pending']}</div>
+                    <div class='stat-label'>Pending</div>
+                </div>
+                <div class='stat-card'>
+                    <div class='stat-number'>" . (isset($stats['by_priority'][1]) ? $stats['by_priority'][1] : 0) . "</div>
+                    <div class='stat-label'>High Priority</div>
+                </div>
             </div>
             
-            <ul class='todo-list'>
-        ";
-        
-        if (pg_num_rows($todos) > 0) {
-            while ($todo = pg_fetch_assoc($todos)) {
-                $priorityClass = $todo['priority'] == 1 ? 'priority-high' : ($todo['priority'] == 2 ? 'priority-medium' : 'priority-low');
-                $priorityText = $todo['priority'] == 1 ? 'High' : ($todo['priority'] == 2 ? 'Medium' : 'Low');
-                
-                $isOverdue = $todo['due_date'] && !$todo['is_completed'] && strtotime($todo['due_date']) < time();
-                $dueClass = $isOverdue ? 'due-date overdue' : 'due-date';
-                
-                echo "
-                <li class='todo-item " . ($todo['is_completed'] == 't' ? 'todo-completed' : '') . "' data-id='{$todo['id']}'>
-                    <div class='todo-content'>
-                        <div class='todo-info'>
-                            <div class='todo-task'>{$todo['task']}</div>
-                            <div class='todo-description'>" . htmlspecialchars($todo['description'] ?? '') . "</div>
-                            <div class='todo-meta'>
-                                <span class='priority $priorityClass'>$priorityText Priority</span>
-                                " . ($todo['due_date'] ? "<span class='$dueClass'>📅 " . date('M d, Y', strtotime($todo['due_date'])) . "</span>" : "") . "
-                                " . (isset($todo['category_id']) ? "<span class='category'>📁 Category</span>" : "") . "
-                            </div>
-                        </div>
-                        <div class='todo-actions'>
-                            <button class='btn-icon btn-toggle' onclick='toggleTodo({$todo['id']})'>✓</button>
-                            <button class='btn-icon btn-edit' onclick='editTodo({$todo['id']})'>✎</button>
-                            <button class='btn-icon btn-delete' onclick='deleteTodo({$todo['id']})'>🗑</button>
-                        </div>
-                    </div>
-                </li>
-                ";
-            }
-        } else {
-            echo "<p style='text-align: center; padding: 40px;'>No tasks found. Create your first task above!</p>";
-        }
-        
-        echo "
-            </ul>
-            
-            <div style='margin-top: 20px; text-align: center;'>
-                <a href='index.php?action=categories' style='color: #667eea; margin-right: 15px;'>Manage Categories</a>
-                <a href='index.php?action=stats' style='color: #667eea; margin-right: 15px;'>View Statistics</a>
-                <a href='index.php?action=logout' style='color: #dc3545;'>Logout</a>
-            </div>
-        </div>
-        ";
-        
-        // Edit Modal
-        echo "
-        <div id='editModal' class='modal'>
-            <div class='modal-content'>
-                <h2>Edit Task</h2>
-                <form id='editForm' method='POST' action='index.php?action=update_todo'>
-                    <input type='hidden' name='todo_id' id='edit_todo_id'>
-                    
+            <!-- Add Task Form -->
+            <div class='card'>
+                <h2>Add New Task</h2>
+                <form id='addTaskForm' onsubmit='return false;'>
                     <div class='form-group'>
-                        <input type='text' name='task' id='edit_task' required>
+                        <input type='text' id='task_title' placeholder='Task title' required>
                     </div>
                     
                     <div class='form-group'>
-                        <textarea name='description' id='edit_description'></textarea>
+                        <textarea id='task_description' placeholder='Description (optional)'></textarea>
                     </div>
                     
                     <div class='form-group'>
-                        <select name='priority' id='edit_priority'>
+                        <select id='task_priority'>
                             <option value='1'>High Priority</option>
-                            <option value='2'>Medium Priority</option>
+                            <option value='2' selected>Medium Priority</option>
                             <option value='3'>Low Priority</option>
                         </select>
                     </div>
                     
                     <div class='form-group'>
-                        <input type='date' name='due_date' id='edit_due_date'>
+                        <input type='date' id='task_due_date'>
                     </div>
                     
                     <div class='form-group'>
-                        <select name='category_id' id='edit_category'>
+                        <select id='task_category'>
                             <option value=''>No Category</option>";
         
         foreach ($categories as $category) {
@@ -582,15 +519,527 @@ class TodoView {
                         </select>
                     </div>
                     
-                    <button type='submit'>Update Task</button>
+                    <button type='submit' onclick='addTask()'>Add Task</button>
+                </form>
+            </div>
+            
+            <!-- Filters -->
+            <div class='card'>
+                <h2>My Tasks</h2>
+                <div class='filter-bar'>
+                    <button class='filter-btn " . ($filters['completed'] === 'all' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"all\")'>All</button>
+                    <button class='filter-btn " . ($filters['completed'] === 'pending' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"pending\")'>Pending</button>
+                    <button class='filter-btn " . ($filters['completed'] === 'completed' ? 'active' : '') . "' onclick='applyFilter(\"completed\", \"completed\")'>Completed</button>
+                    
+                    <select id='priority_filter' onchange='applyFilter(\"priority\", this.value)'>
+                        <option value='0'>All Priorities</option>
+                        <option value='1' " . ($filters['priority'] == 1 ? 'selected' : '') . ">High</option>
+                        <option value='2' " . ($filters['priority'] == 2 ? 'selected' : '') . ">Medium</option>
+                        <option value='3' " . ($filters['priority'] == 3 ? 'selected' : '') . ">Low</option>
+                    </select>
+                    
+                    <select id='sort_filter' onchange='applyFilter(\"order_by\", this.value)'>
+                        <option value='priority ASC, created_at DESC'>Priority (High to Low)</option>
+                        <option value='created_at DESC'>Newest First</option>
+                        <option value='due_date ASC NULLS LAST'>Due Date (Earliest)</option>
+                    </select>
+                </div>
+                
+                <!-- Todo List Container -->
+                <div id='todos-container'>
+                    <div class='loading'>Loading tasks...</div>
+                </div>
+                
+                <!-- Pagination -->
+                <div id='pagination' class='pagination'></div>
+                
+                <div style='margin-top: 20px; text-align: center;'>
+                    <a href='index.php?action=categories' style='color: #667eea; margin-right: 15px;'>Manage Categories</a>
+                    <a href='index.php?action=stats' style='color: #667eea; margin-right: 15px;'>View Statistics</a>
+                    <a href='index.php?action=logout' style='color: #dc3545;'>Logout</a>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Edit Modal -->
+        <div id='editModal' class='modal'>
+            <div class='modal-content'>
+                <h2>Edit Task</h2>
+                <form id='editForm' onsubmit='return false;'>
+                    <input type='hidden' id='edit_todo_id'>
+                    
+                    <div class='form-group'>
+                        <input type='text' id='edit_task' placeholder='Task title' required>
+                    </div>
+                    
+                    <div class='form-group'>
+                        <textarea id='edit_description' placeholder='Description'></textarea>
+                    </div>
+                    
+                    <div class='form-group'>
+                        <select id='edit_priority'>
+                            <option value='1'>High Priority</option>
+                            <option value='2'>Medium Priority</option>
+                            <option value='3'>Low Priority</option>
+                        </select>
+                    </div>
+                    
+                    <div class='form-group'>
+                        <input type='date' id='edit_due_date'>
+                    </div>
+                    
+                    <div class='form-group'>
+                        <select id='edit_category'>
+                            <option value=''>No Category</option>";
+        
+        foreach ($categories as $category) {
+            echo "<option value='{$category['id']}'>{$category['name']}</option>";
+        }
+        
+        echo "
+                        </select>
+                    </div>
+                    
+                    <button type='submit' onclick='updateTask()'>Update Task</button>
                     <button type='button' onclick='closeModal()' style='background: #6c757d;'>Cancel</button>
                 </form>
             </div>
         </div>
         ";
         
-        $this->addJavaScript();
+        $this->addOptimizedJavaScript($filters);
         $this->pageEnd();
+    }
+    
+    private function addOptimizedJavaScript($filters) {
+        echo "
+        <script>
+        let currentFilters = {
+            completed: '{$filters['completed']}',
+            priority: '{$filters['priority']}',
+            order_by: '{$filters['order_by']}'
+        };
+        let currentPage = 1;
+        let isLoading = false;
+        let totalPages = 1;
+        
+        // Debounce function to prevent too many requests
+        function debounce(func, wait) {
+            let timeout;
+            return function executedFunction(...args) {
+                const later = () => {
+                    clearTimeout(timeout);
+                    func(...args);
+                };
+                clearTimeout(timeout);
+                timeout = setTimeout(later, wait);
+            };
+        }
+        
+        // Load todos with AJAX
+        async function loadTodos(page = 1) {
+            if (isLoading) return;
+            isLoading = true;
+            
+            const container = document.getElementById('todos-container');
+            container.innerHTML = '<div class=\"loading\">Loading tasks...</div>';
+            
+            try {
+                const params = new URLSearchParams({
+                    action: 'get_todos',
+                    page: page,
+                    ...currentFilters
+                });
+                
+                const response = await fetch(`index.php?\${params.toString()}`);
+                const data = await response.json();
+                
+                if (data.success) {
+                    renderTodos(data.todos);
+                    totalPages = data.total_pages;
+                    renderPagination(totalPages, page);
+                    currentPage = page;
+                } else {
+                    container.innerHTML = '<div class=\"loading\" style=\"color: red;\">Error loading tasks</div>';
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                container.innerHTML = '<div class=\"loading\" style=\"color: red;\">Error loading tasks</div>';
+            } finally {
+                isLoading = false;
+            }
+        }
+        
+        // Render todos list
+        function renderTodos(todos) {
+            const container = document.getElementById('todos-container');
+            
+            if (!todos || todos.length === 0) {
+                container.innerHTML = '<div class=\"loading\">No tasks found. Create your first task above!</div>';
+                return;
+            }
+            
+            let html = '<ul class=\"todo-list\">';
+            
+            todos.forEach(todo => {
+                const priorityClass = todo.priority == 1 ? 'priority-high' : (todo.priority == 2 ? 'priority-medium' : 'priority-low');
+                const priorityText = todo.priority == 1 ? 'High' : (todo.priority == 2 ? 'Medium' : 'Low');
+                const isCompleted = todo.is_completed === 't' || todo.is_completed === true;
+                
+                let isOverdue = false;
+                let dueClass = 'due-date';
+                if (todo.due_date && !isCompleted) {
+                    const dueDate = new Date(todo.due_date);
+                    const today = new Date();
+                    today.setHours(0, 0, 0, 0);
+                    isOverdue = dueDate < today;
+                    dueClass = isOverdue ? 'due-date overdue' : 'due-date';
+                }
+                
+                const completedClass = isCompleted ? 'todo-completed' : '';
+                
+                html += `
+                    <li class='todo-item ${completedClass}' data-id='${todo.id}'>
+                        <div class='todo-content'>
+                            <div class='todo-info'>
+                                <div class='todo-task'>${escapeHtml(todo.task)}</div>
+                                <div class='todo-description'>${escapeHtml(todo.description || '')}</div>
+                                <div class='todo-meta'>
+                                    <span class='priority ${priorityClass}'>${priorityText} Priority</span>
+                                    ${todo.due_date ? `<span class='${dueClass}'>📅 ${formatDate(todo.due_date)}</span>` : ''}
+                                    ${todo.category_id ? `<span class='category'>📁 Category</span>` : ''}
+                                </div>
+                            </div>
+                            <div class='todo-actions'>
+                                <button class='btn-icon btn-toggle' onclick='toggleTodo(${todo.id})'>✓</button>
+                                <button class='btn-icon btn-edit' onclick='editTodo(${todo.id})'>✎</button>
+                                <button class='btn-icon btn-delete' onclick='deleteTodo(${todo.id})'>🗑</button>
+                            </div>
+                        </div>
+                    </li>
+                `;
+            });
+            
+            html += '</ul>';
+            container.innerHTML = html;
+        }
+        
+        // Render pagination
+        function renderPagination(totalPages, currentPage) {
+            const paginationDiv = document.getElementById('pagination');
+            if (totalPages <= 1) {
+                paginationDiv.innerHTML = '';
+                return;
+            }
+            
+            let html = '<div class=\"filter-bar\" style=\"justify-content: center;\">';
+            
+            // Previous button
+            if (currentPage > 1) {
+                html += `<button class='filter-btn' onclick='loadTodos(${currentPage - 1})'>← Previous</button>`;
+            }
+            
+            // Page numbers
+            let startPage = Math.max(1, currentPage - 2);
+            let endPage = Math.min(totalPages, currentPage + 2);
+            
+            if (startPage > 1) {
+                html += `<button class='filter-btn' onclick='loadTodos(1)'>1</button>`;
+                if (startPage > 2) html += `<span style='padding: 0 10px;'>...</span>`;
+            }
+            
+            for (let i = startPage; i <= endPage; i++) {
+                const activeClass = i === currentPage ? 'active' : '';
+                html += `<button class='filter-btn ${activeClass}' onclick='loadTodos(${i})'>${i}</button>`;
+            }
+            
+            if (endPage < totalPages) {
+                if (endPage < totalPages - 1) html += `<span style='padding: 0 10px;'>...</span>`;
+                html += `<button class='filter-btn' onclick='loadTodos(${totalPages})'>${totalPages}</button>`;
+            }
+            
+            // Next button
+            if (currentPage < totalPages) {
+                html += `<button class='filter-btn' onclick='loadTodos(${currentPage + 1})'>Next →</button>`;
+            }
+            
+            html += '</div>';
+            paginationDiv.innerHTML = html;
+        }
+        
+        // Apply filter with debounce
+        const applyFilter = debounce(function(filterType, value) {
+            if (filterType === 'completed') {
+                currentFilters.completed = value;
+                // Update active button states
+                document.querySelectorAll('.filter-btn').forEach(btn => {
+                    btn.classList.remove('active');
+                });
+                event.target.classList.add('active');
+            } else if (filterType === 'priority') {
+                currentFilters.priority = value;
+            } else if (filterType === 'order_by') {
+                currentFilters.order_by = value;
+            }
+            
+            // Update URL without reload
+            const url = new URL(window.location);
+            url.searchParams.set('completed', currentFilters.completed);
+            url.searchParams.set('priority', currentFilters.priority);
+            url.searchParams.set('order_by', currentFilters.order_by);
+            window.history.pushState({}, '', url);
+            
+            loadTodos(1);
+        }, 300);
+        
+        // Add task with AJAX
+        async function addTask() {
+            const task = document.getElementById('task_title').value;
+            if (!task.trim()) {
+                showNotification('Please enter a task', 'error');
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('task', task);
+            formData.append('description', document.getElementById('task_description').value);
+            formData.append('priority', document.getElementById('task_priority').value);
+            formData.append('due_date', document.getElementById('task_due_date').value);
+            formData.append('category_id', document.getElementById('task_category').value);
+            
+            try {
+                const response = await fetch('index.php?action=add_todo', {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // Clear form
+                    document.getElementById('task_title').value = '';
+                    document.getElementById('task_description').value = '';
+                    document.getElementById('task_due_date').value = '';
+                    document.getElementById('task_priority').value = '2';
+                    document.getElementById('task_category').value = '';
+                    
+                    // Reload current page
+                    loadTodos(currentPage);
+                    updateStats();
+                    showNotification('Task added successfully!', 'success');
+                } else {
+                    showNotification(data.message || 'Failed to add task', 'error');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showNotification('Error adding task', 'error');
+            }
+        }
+        
+        // Toggle todo with AJAX
+        async function toggleTodo(id) {
+            const formData = new FormData();
+            formData.append('id', id);
+            
+            try {
+                const response = await fetch('index.php?action=toggle_todo', {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // Update the todo item UI without reload
+                    const todoItem = document.querySelector(`li[data-id='${id}']`);
+                    if (todoItem) {
+                        todoItem.classList.toggle('todo-completed');
+                        // Update stats
+                        updateStats();
+                    }
+                }
+            } catch (error) {
+                console.error('Error:', error);
+            }
+        }
+        
+        // Delete todo with AJAX
+        async function deleteTodo(id) {
+            if (!confirm('Are you sure you want to delete this task?')) return;
+            
+            const formData = new FormData();
+            formData.append('id', id);
+            
+            try {
+                const response = await fetch('index.php?action=delete_todo', {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    loadTodos(currentPage);
+                    updateStats();
+                    showNotification('Task deleted successfully!', 'success');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showNotification('Error deleting task', 'error');
+            }
+        }
+        
+        // Update task with AJAX
+        async function updateTask() {
+            const todoId = document.getElementById('edit_todo_id').value;
+            const task = document.getElementById('edit_task').value;
+            
+            if (!task.trim()) {
+                showNotification('Please enter a task', 'error');
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('todo_id', todoId);
+            formData.append('task', task);
+            formData.append('description', document.getElementById('edit_description').value);
+            formData.append('priority', document.getElementById('edit_priority').value);
+            formData.append('due_date', document.getElementById('edit_due_date').value);
+            formData.append('category_id', document.getElementById('edit_category').value);
+            
+            try {
+                const response = await fetch('index.php?action=update_todo', {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    closeModal();
+                    loadTodos(currentPage);
+                    updateStats();
+                    showNotification('Task updated successfully!', 'success');
+                } else {
+                    showNotification('Error updating task', 'error');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showNotification('Error updating task', 'error');
+            }
+        }
+        
+        // Edit todo (fetch and populate modal)
+        async function editTodo(id) {
+            // Fetch todo details via AJAX
+            try {
+                const response = await fetch(`index.php?action=get_todo&id=${id}`);
+                const data = await response.json();
+                
+                if (data.success && data.todo) {
+                    document.getElementById('edit_todo_id').value = data.todo.id;
+                    document.getElementById('edit_task').value = data.todo.task;
+                    document.getElementById('edit_description').value = data.todo.description || '';
+                    document.getElementById('edit_priority').value = data.todo.priority;
+                    document.getElementById('edit_due_date').value = data.todo.due_date || '';
+                    document.getElementById('edit_category').value = data.todo.category_id || '';
+                    document.getElementById('editModal').style.display = 'block';
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showNotification('Error loading task details', 'error');
+            }
+        }
+        
+        // Update stats without full reload
+        async function updateStats() {
+            try {
+                const response = await fetch('index.php?action=get_stats');
+                const data = await response.json();
+                if (data.success) {
+                    // Update stats display
+                    const statsContainer = document.getElementById('stats-container');
+                    if (statsContainer) {
+                        statsContainer.innerHTML = `
+                            <div class='stat-card'>
+                                <div class='stat-number'>${data.stats.total}</div>
+                                <div class='stat-label'>Total Tasks</div>
+                            </div>
+                            <div class='stat-card'>
+                                <div class='stat-number'>${data.stats.completed}</div>
+                                <div class='stat-label'>Completed</div>
+                            </div>
+                            <div class='stat-card'>
+                                <div class='stat-number'>${data.stats.pending}</div>
+                                <div class='stat-label'>Pending</div>
+                            </div>
+                            <div class='stat-card'>
+                                <div class='stat-number'>${data.stats.high_priority}</div>
+                                <div class='stat-label'>High Priority</div>
+                            </div>
+                        `;
+                    }
+                }
+            } catch (error) {
+                console.error('Error updating stats:', error);
+            }
+        }
+        
+        // Helper functions
+        function escapeHtml(text) {
+            if (!text) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        function formatDate(dateString) {
+            const date = new Date(dateString);
+            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+        
+        function showNotification(message, type) {
+            const notification = document.createElement('div');
+            notification.className = `notification notification-${type}`;
+            notification.textContent = message;
+            
+            document.body.appendChild(notification);
+            
+            setTimeout(() => {
+                notification.remove();
+            }, 3000);
+        }
+        
+        function closeModal() {
+            document.getElementById('editModal').style.display = 'none';
+        }
+        
+        // Close modal when clicking outside
+        window.onclick = function(event) {
+            const modal = document.getElementById('editModal');
+            if (event.target == modal) {
+                modal.style.display = 'none';
+            }
+        }
+        
+        // Load todos on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            loadTodos(1);
+        });
+        </script>
+        ";
     }
     
     public function renderCategories($categories) {
@@ -708,51 +1157,6 @@ class TodoView {
         ";
         
         $this->pageEnd();
-    }
-    
-    private function addJavaScript() {
-        echo "
-        <script>
-        function toggleTodo(id) {
-            fetch('index.php?action=toggle_todo&id=' + id)
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success) {
-                        location.reload();
-                    }
-                });
-        }
-        
-        function deleteTodo(id) {
-            if (confirm('Are you sure you want to delete this task?')) {
-                window.location.href = 'index.php?action=delete_todo&id=' + id;
-            }
-        }
-        
-        function editTodo(id) {
-            // Fetch todo details and populate modal
-            // For simplicity, we'll redirect to an edit page or implement AJAX
-            // This is a simplified version
-            const todoItem = document.querySelector(`li[data-id='\${id}']`);
-            const taskText = todoItem.querySelector('.todo-task').textContent;
-            document.getElementById('edit_todo_id').value = id;
-            document.getElementById('edit_task').value = taskText;
-            document.getElementById('editModal').style.display = 'block';
-        }
-        
-        function closeModal() {
-            document.getElementById('editModal').style.display = 'none';
-        }
-        
-        // Close modal when clicking outside
-        window.onclick = function(event) {
-            const modal = document.getElementById('editModal');
-            if (event.target == modal) {
-                modal.style.display = 'none';
-            }
-        }
-        </script>
-        ";
     }
 }
 ?>

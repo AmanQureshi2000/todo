@@ -16,6 +16,15 @@ try {
     ini_set('display_errors', 0);
     ini_set('log_errors', 1);
     
+    // Performance optimizations
+    ini_set('opcache.enable', 1);
+    ini_set('opcache.memory_consumption', 128);
+    ini_set('opcache.max_accelerated_files', 4000);
+    
+    // Set caching headers for better performance
+    header('Cache-Control: private, max-age=0, must-revalidate');
+    header('X-Content-Type-Options: nosniff');
+    
     $controller = new TodoController($db);
     $action = $_GET['action'] ?? 'home';
     $controller->handleRequest($action);
@@ -25,4 +34,3 @@ try {
     die("An error occurred. Please try again later.");
 }
 ?>
-
